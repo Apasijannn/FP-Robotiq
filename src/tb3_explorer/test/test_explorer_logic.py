@@ -1,0 +1,75 @@
+"""Uji logika explorer tanpa ROS. Jalankan: python -m pytest test/  (atau python test/test_explorer_logic.py)."""
+import math
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
+
+from tb3_explorer.explorer_logic import (  # noqa: E402
+    FORWARD, RECOVERY, TURN, WALL_FOLLOW, Memory, Params, sector_min, step)
+
+INF = math.inf
+P = Params()
+
+
+def test_sector_min_filters_noise_and_wraps():
+    # 360 sinar, 1 derajat, mulai dari 0 (seperti TurtleBot3).
+    ranges = [INF] * 360
+    ranges[10] = 0.0          # noise, harus dibuang
+    ranges[20] = 1.2          # kiri-depan
+    ranges[350] = 0.7         # kanan-depan (-10 derajat)
+    ranges[270] = 0.4         # kanan (-90 derajat)
+    inc = math.radians(1)
+    assert sector_min(ranges, 0.0, inc, -30, 30) == 0.7
+    assert sector_min(ranges, 0.0, inc, -100, -30) == 0.4
+    assert sector_min(ranges, 0.0, inc, 100, 170) == INF
+
+
+def test_forward_when_clear():
+    mem = Memory()
+    assert step(mem, 0.0, INF, INF, INF, P) == (P.forward_speed, 0.0)
+    assert mem.state == FORWARD
+
+
+def test_turn_toward_open_side():
+    mem = Memory()
+    lin, ang = step(mem, 0.0, 0.3, 2.0, 0.5, P)
+    assert mem.state == TURN and lin == 0.0 and ang > 0  # kiri lebih lega -> belok kiri
+    mem = Memory()
+    _, ang = step(mem, 0.0, 0.3, 0.5, 2.0, P)
+    assert ang < 0
+
+
+def test_turn_until_clear_then_forward():
+    mem = Memory()
+    step(mem, 0.0, 0.3, 2.0, 2.0, P)
+    step(mem, 1.0, 0.6, 2.0, 2.0, P)            # masih < 1.5*safe -> tetap TURN
+    assert mem.state == TURN
+    step(mem, 2.0, 2.0, 2.0, 2.0, P)
+    assert mem.state == FORWARD
+
+
+def test_stuck_triggers_recovery_then_turn():
+    mem = Memory()
+    step(mem, 0.0, 0.3, 0.3, 0.3, P)
+    lin, _ = step(mem, P.turn_timeout + 0.1, 0.3, 0.3, 0.3, P)
+    assert mem.state == RECOVERY and lin < 0
+    step(mem, P.turn_timeout + 0.1 + P.recovery_time + 0.1, 0.3, 0.3, 0.3, P)
+    assert mem.state == TURN
+
+
+def test_wall_follow_p_control():
+    mem = Memory()
+    _, ang = step(mem, 0.0, INF, INF, 0.3, P)   # terlalu dekat kanan -> belok kiri
+    assert mem.state == WALL_FOLLOW and ang > 0
+    _, ang = step(mem, 0.1, INF, INF, 0.8, P)   # terlalu jauh -> belok kanan
+    assert ang < 0
+    _, ang = step(mem, 0.2, INF, INF, 0.0001, P)
+    assert ang == P.turn_speed                  # dibatasi turn_speed
+
+
+if __name__ == '__main__':
+    for name, fn in list(globals().items()):
+        if name.startswith('test_'):
+            fn()
+    print('OK')
