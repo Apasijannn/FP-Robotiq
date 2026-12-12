@@ -21,36 +21,135 @@ Proyek ini dipecah menjadi **9 modul independen dengan kepemilikan file yang ter
 | **8** | **Patrol Mission & Waypoints** | _isi nama & NRP_ | `tb3_explorer/patrol_utils.py`, `tb3_explorer/patrol.py`, `config/patrol.yaml` | Node misi patroli berbasis `nav2_simple_commander`, validasi parameter & waypoint, penentuan 5 koordinat zona + `initial_pose`, penanganan goal ditolak, timeout, dan pembatalan aman saat `Ctrl+C`. |
 | **9** | **Integration QA, Benchmark & Docs** | _isi nama & NRP_ | `test/test_patrol_utils.py`, `scripts/benchmark_check.py`, `README.md`, `docs/` | Unit test `patrol_utils`, skrip QA/verifikasi otomatis (`benchmark_check.py`), pengujian end-to-end Fase 1 & Fase 2, pencatatan metrik performa (waktu, recovery, success rate patroli), dan dokumentasi final + screenshot demo. |
 
-### Alur Kerja Paralel
+### Alur Kerja Paralel (3 Gelombang)
 
-1. **Gelombang 1 (Semua 9 orang kerja paralel sejak awal):**
-   * **#1** siapkan package & `sim.launch.py`, **#2** siapkan `gen_gudang.py` + `validate_world.py`.
-   * **#3** (`lidar_perception.py`), **#4** (`explorer_logic.py`), **#8** (`patrol_utils.py` + `patrol.py`), dan **#9** (`test_patrol_utils.py` + `benchmark_check.py`) langsung coding & uji unit test tanpa perlu menunggu Gazebo.
-   * **#5**, **#6**, dan **#7** menyiapkan node/config/launch (`explorer.yaml`, `slam.yaml`, `nav2.yaml`, `explore.launch.py`, `patrol.launch.py`).
-2. **Gelombang 2 (Integrasi Fase 1 — Eksplorasi + SLAM):**
-   * **#1–#5** mengintegrasikan simulasi + `explorer` pada `gudang.sdf`.
-   * **#6** menjalankan pemetaan dan merilis `maps/gudang.yaml` + `maps/gudang.pgm`.
-3. **Gelombang 3 (Integrasi Fase 2 — Nav2 + Patroli + QA):**
-   * **#7** & **#8** menguji dan menyetel Nav2 + patroli 5 waypoint × 2 putaran memakai peta dari #6.
-   * **#9** bersama **#1** menjalankan `benchmark_check.py`, uji end-to-end, dan melengkapi dokumentasi/screenshot.
+```mermaid
+flowchart LR
+    subgraph G1["Gelombang 1 — Kerja Paralel (Semua 9 Anggota)"]
+        direction TB
+        M1["#1 Infra & Bringup<br/>package.xml, setup.py, sim.launch.py"]
+        M2["#2 World & QA<br/>gen_gudang.py, gudang.sdf, validate_world.py"]
+        M3["#3 LiDAR & Safety<br/>lidar_perception.py + unit test"]
+        M4["#4 State Machine<br/>explorer_logic.py + unit test"]
+        M5["#5 Explorer Node<br/>explorer.py, explorer.yaml"]
+        M6["#6 SLAM & Fase 1<br/>slam.yaml, explore.launch.py"]
+        M7["#7 Nav2 & Fase 2<br/>nav2.yaml, patrol.launch.py"]
+        M8["#8 Patrol Mission<br/>patrol_utils.py, patrol.py, patrol.yaml"]
+        M9["#9 QA & Docs<br/>test_patrol_utils.py, benchmark_check.py, README"]
+    end
+
+    subgraph G2["Gelombang 2 — Integrasi Fase 1 (Eksplorasi + SLAM)"]
+        direction TB
+        I1["Integrasi Simulasi + Explorer<br/>(#1 + #2 + #3 + #4 + #5)"]
+        I2["Pemetaan Penuh & Simpan Peta<br/>maps/gudang.yaml + .pgm (#6)"]
+        I1 --> I2
+    end
+
+    subgraph G3["Gelombang 3 — Integrasi Fase 2 (Nav2 + Patroli + QA)"]
+        direction TB
+        I3["Tuning Nav2 & Uji Patroli 5 Waypoint<br/>(#7 + #8)"]
+        I4["Uji End-to-End, Benchmark & Final Docs<br/>(#9 + #1)"]
+        I3 --> I4
+    end
+
+    M1 --> I1
+    M2 --> I1
+    M3 --> I1
+    M4 --> I1
+    M5 --> I1
+    M6 --> I2
+    I2 --> I3
+    M7 --> I3
+    M8 --> I3
+    M9 --> I4
+```
+
+* **Gelombang 1 (Tanpa saling tunggu):** semua 9 anggota langsung coding & menjalankan unit test masing-masing berdasarkan kontrak topic/fungsi yang sudah disepakati.
+* **Gelombang 2 (Fase 1):** `#1–#5` menyatukan simulasi + `explorer`, lalu `#6` menjalankan SLAM Toolbox hingga seluruh ruangan terpetakan dan merilis `maps/gudang.yaml` + `maps/gudang.pgm`.
+* **Gelombang 3 (Fase 2 & QA):** `#7` dan `#8` menjalankan serta menyetel Nav2 + patroli memakai peta dari `#6`, ditutup dengan verifikasi end-to-end dan dokumentasi oleh `#9` bersama `#1`.
 
 ---
 
-## Arsitektur
+## Arsitektur & Flowchart Sistem
 
-```
-           /scan       lidar_perception + explorer_logic     /cmd_vel (TwistStamped)
-Gazebo ───────────► explorer ────────────────────────────────────────────► Gazebo
-  │                    │                                      /explorer/state
-  │ /scan, /tf         └─ safety layer + telemetry
-  └──────────────► slam_toolbox ──► /map ──► map_saver ──► maps/gudang.yaml
-                                                                │
-Gazebo ◄── /cmd_vel ── Nav2 (AMCL + planner + controller) ◄─────┘
-                          ▲  NavigateToPose (action)
-                          └──────────── patrol (patrol_utils + config/patrol.yaml)
+### 1. Alur Data Sistem (Fase 1 → Fase 2)
+
+```mermaid
+flowchart TD
+    GZ["Gazebo Harmonic<br/>World: gudang.sdf + TurtleBot3 Waffle"]
+
+    subgraph F1["Fase 1: Eksplorasi Otonom & SLAM (explore.launch.py)"]
+        direction TB
+        LP["#3 lidar_perception.py<br/>Filter range_min/max + 4 sektor"]
+        EL["#4 explorer_logic.py<br/>State machine eksplorasi"]
+        SF["#3 apply_safety<br/>Proteksi sisi kiri/kanan & belakang"]
+        EX["#5 explorer.py<br/>Publish /cmd_vel & /explorer/state"]
+        SLAM["#6 slam_toolbox<br/>Mapping online async"]
+        SAVE["map_saver_cli<br/>Simpan peta"]
+
+        LP --> EL --> SF --> EX
+        SLAM -->|"/map"| SAVE
+    end
+
+    MAP[("maps/gudang.yaml & .pgm")]
+
+    subgraph F2["Fase 2: Lokalisasi & Patroli Nav2 (patrol.launch.py)"]
+        direction TB
+        NAV["#7 Nav2 Stack<br/>map_server + AMCL + Planner + Controller"]
+        PAT["#8 patrol.py + patrol_utils.py<br/>Waypoint dari config/patrol.yaml"]
+
+        PAT -->|"Action: NavigateToPose"| NAV
+        NAV -->|"Feedback & TaskResult"| PAT
+    end
+
+    GZ -->|"/scan"| LP
+    GZ -->|"/scan, /tf, /odom"| SLAM
+    EX -->|"/cmd_vel (TwistStamped)"| GZ
+    SAVE --> MAP
+    MAP --> NAV
+    GZ -->|"/scan, /tf, /odom"| NAV
+    NAV -->|"/cmd_vel (TwistStamped)"| GZ
 ```
 
-**State machine `explorer`:**
+### 2. Flowchart State Machine `explorer`
+
+```mermaid
+flowchart TD
+    START(["Tick setiap 0.1 s (/scan diterima)"]) --> SEC["Ekstrak 4 sektor: front, left, right, rear<br/>(filter range_min..range_max & NaN)"]
+    SEC --> CHK_REC{"State == RECOVERY?"}
+
+    CHK_REC -- Ya --> CHK_REAR{"elapsed < recovery_time<br/>dan rear >= 0.35 m?"}
+    CHK_REAR -- Ya --> ACT_BACK["Mundur: -0.5 * forward_speed"]
+    CHK_REAR -- Tidak --> FLIP["Balik turn_dir (-turn_dir)<br/>Masuk state TURN"]
+    FLIP --> CHK_TURN
+
+    CHK_REC -- Tidak --> CHK_TURN{"State == TURN?"}
+    CHK_TURN -- Ya --> CHK_TO{"elapsed > turn_timeout?"}
+    CHK_TO -- Ya --> GO_REC["recoveries += 1<br/>Masuk state RECOVERY<br/>Mundur -0.5 * forward_speed"]
+    CHK_TO -- Tidak --> CHK_HYST{"front < 1.5 * safe_distance?"}
+    CHK_HYST -- Ya --> ACT_TURN1["Putar di tempat<br/>angular = turn_dir * turn_speed"]
+    CHK_HYST -- Tidak --> GO_FWD1["Masuk state FORWARD"]
+    GO_FWD1 --> CHK_FRONT
+
+    CHK_TURN -- Tidak --> CHK_FRONT{"front < safe_distance?"}
+    CHK_FRONT -- Ya --> PICK["Pilih sisi lebih lega:<br/>turn_dir = +1 jika left >= right else -1<br/>Masuk state TURN"]
+    PICK --> ACT_TURN2["Putar di tempat<br/>angular = turn_dir * turn_speed"]
+
+    CHK_FRONT -- Tidak --> CHK_WALL{"right < wall_detect?"}
+    CHK_WALL -- Ya --> ACT_WALL["Masuk/tetap WALL_FOLLOW<br/>Kontrol P (wall_distance - right)<br/>Skala kecepatan maju saat belok tajam"]
+    CHK_WALL -- Tidak --> ACT_FWD["Masuk/tetap FORWARD<br/>Maju lurus: forward_speed, 0.0"]
+
+    ACT_BACK --> SAFETY
+    GO_REC --> SAFETY
+    ACT_TURN1 --> SAFETY
+    ACT_TURN2 --> SAFETY
+    ACT_WALL --> SAFETY
+    ACT_FWD --> SAFETY
+
+    SAFETY["apply_safety()<br/>Tahan mundur jika rear < 0.35 m<br/>Tahan belok ke sisi < 0.35 m"] --> PUB(["Publish /cmd_vel (TwistStamped) & /explorer/state"])
+```
+
+**Ringkasan State:**
 
 | State | Kondisi masuk | Aksi |
 |---|---|---|
