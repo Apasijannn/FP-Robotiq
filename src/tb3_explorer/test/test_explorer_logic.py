@@ -1,4 +1,7 @@
-"""Uji logika explorer tanpa ROS. Jalankan: python -m pytest test/  (atau python test/test_explorer_logic.py)."""
+"""Uji logika explorer tanpa ROS (Pemilik: #4 Exploration State Machine).
+
+Jalankan: python3 test/test_explorer_logic.py
+"""
 import math
 import os
 import sys
@@ -49,27 +52,34 @@ def test_turn_until_clear_then_forward():
     assert mem.state == FORWARD
 
 
-def test_stuck_triggers_recovery_then_turn():
+def test_stuck_triggers_recovery_then_flips_turn_dir():
     mem = Memory()
     step(mem, 0.0, 0.3, 0.3, 0.3, P)
+    first_dir = mem.turn_dir
     lin, _ = step(mem, P.turn_timeout + 0.1, 0.3, 0.3, 0.3, P)
-    assert mem.state == RECOVERY and lin < 0
+    assert mem.state == RECOVERY and lin < 0 and mem.recoveries == 1
     step(mem, P.turn_timeout + 0.1 + P.recovery_time + 0.1, 0.3, 0.3, 0.3, P)
-    assert mem.state == TURN
+    assert mem.state == TURN and mem.turn_dir == -first_dir
+
+
+def test_recovery_stops_early_if_rear_blocked():
+    mem = Memory(state=RECOVERY, since=0.0, turn_dir=1.0)
+    lin, ang = step(mem, 0.2, 0.3, 0.3, 0.3, P, rear=0.2)
+    assert mem.state == TURN and lin == 0.0 and ang < 0
 
 
 def test_wall_follow_p_control():
     mem = Memory()
-    _, ang = step(mem, 0.0, INF, INF, 0.3, P)   # terlalu dekat kanan -> belok kiri
-    assert mem.state == WALL_FOLLOW and ang > 0
-    _, ang = step(mem, 0.1, INF, INF, 0.8, P)   # terlalu jauh -> belok kanan
+    lin, ang = step(mem, 0.0, INF, INF, 0.3, P)   # terlalu dekat kanan -> belok kiri
+    assert mem.state == WALL_FOLLOW and ang > 0 and 0.0 < lin <= P.forward_speed
+    _, ang = step(mem, 0.1, INF, INF, 0.8, P)     # terlalu jauh -> belok kanan
     assert ang < 0
     _, ang = step(mem, 0.2, INF, INF, 0.0001, P)
-    assert ang == P.turn_speed                  # dibatasi turn_speed
+    assert ang == P.turn_speed                    # dibatasi turn_speed
 
 
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):
             fn()
-    print('OK')
+    print('OK (test_explorer_logic)')

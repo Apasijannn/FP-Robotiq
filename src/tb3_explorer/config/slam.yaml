@@ -1,4 +1,4 @@
-# Pengaturan SLAM Toolbox (Fase 1). Pemilik: #5 SLAM & Mapping.
+# Pengaturan SLAM Toolbox (Fase 1). Pemilik: #6 SLAM & Mapping.
 # Dibaca oleh launch/explore.launch.py. Parameter yang tidak ditulis di sini memakai
 # nilai bawaan SLAM Toolbox. Setelah mengubah file ini cukup jalankan ulang launch
 # (dengan colcon build --symlink-install tidak perlu build ulang).

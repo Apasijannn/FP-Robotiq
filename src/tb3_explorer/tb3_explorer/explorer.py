@@ -1,10 +1,10 @@
-"""Node explorer: baca /scan, jalankan state machine, kirim /cmd_vel.
+"""Node explorer: baca /scan, jalankan state machine, kirim /cmd_vel (Pemilik: #5 Explorer Node).
 
 Dipakai di Fase 1 (bersama SLAM Toolbox) supaya robot memetakan world sendiri.
 Referensi awal: github.com/DaffaAufaAfif/TurtleBot (obstacle_avoider), dikembangkan
-jadi state machine + wall following + recovery + parameter.
+jadi state machine + wall following + recovery + safety layer + parameter.
 """
-import math
+import signal
 
 import rclpy
 from geometry_msgs.msg import TwistStamped
@@ -12,7 +12,8 @@ from rclpy.node import Node
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import String
 
-from tb3_explorer.explorer_logic import Memory, Params, sector_min, step
+from tb3_explorer.explorer_logic import Memory, Params, step
+from tb3_explorer.lidar_perception import apply_safety, extract_sectors
 
 
 class Explorer(Node):
@@ -48,17 +49,21 @@ class Explorer(Node):
         if self.scan is None:
             return  # belum ada data LiDAR, jangan gerak
         s = self.scan
-        args = (s.ranges, s.angle_min, s.angle_increment)
-        front = sector_min(*args, -30, 30, s.range_max)
-        left = sector_min(*args, 30, 100, s.range_max)
-        right = sector_min(*args, -100, -30, s.range_max)
+        sec = extract_sectors(
+            s.ranges, s.angle_min, s.angle_increment,
+            range_max=s.range_max, range_min=s.range_min)
 
         prev_state = self.mem.state
-        linear, angular = step(self.mem, self._now(), front, left, right, self.params)
+        linear, angular = step(
+            self.mem, self._now(), sec.front, sec.left, sec.right,
+            self.params, rear=sec.rear)
+        linear, angular = apply_safety(linear, angular, sec)
+
         if self.mem.state != prev_state:
             self.get_logger().info(
                 f'{prev_state} -> {self.mem.state} '
-                f'(depan={front:.2f} kiri={left:.2f} kanan={right:.2f})')
+                f'(depan={sec.front:.2f} kiri={sec.left:.2f} '
+                f'kanan={sec.right:.2f} belakang={sec.rear:.2f})')
 
         self.distance += abs(linear) * self.period
         self._publish(linear, angular)
@@ -74,17 +79,28 @@ class Explorer(Node):
 
     def stop(self):
         self._publish(0.0, 0.0)
-        self.get_logger().info(f'Berhenti. Perkiraan jarak tempuh: {self.distance:.1f} m')
+        self.get_logger().info(
+            f'Berhenti. Jarak tempuh: {self.distance:.1f} m, '
+            f'recovery: {self.mem.recoveries}x')
 
 
 def main(args=None):
     rclpy.init(args=args)
     node = Explorer()
+
+    def _handle_sigint(signum, frame):
+        # Kirim nol sebelum konteks rclpy dimatikan agar robot benar-benar berhenti.
+        if rclpy.ok():
+            node.stop()
+        raise KeyboardInterrupt
+
+    prev_handler = signal.signal(signal.SIGINT, _handle_sigint)
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
         pass
     finally:
+        signal.signal(signal.SIGINT, prev_handler)
         if rclpy.ok():
             node.stop()
         node.destroy_node()

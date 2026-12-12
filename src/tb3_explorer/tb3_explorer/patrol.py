@@ -1,4 +1,4 @@
-"""Node patrol: kirim daftar waypoint ke Nav2 satu per satu, ulangi beberapa putaran.
+"""Node patrol: kirim daftar waypoint ke Nav2 satu per satu (Pemilik: #8 Patrol Mission).
 
 Dipakai di Fase 2 (peta dari Fase 1 + Nav2). Parameter (config/patrol.yaml):
   initial_pose : [x, y, yaw]          posisi awal robot di peta (= titik spawn)
@@ -7,11 +7,15 @@ Dipakai di Fase 2 (peta dari Fase 1 + Nav2). Parameter (config/patrol.yaml):
   loops        : jumlah putaran patroli
   goal_timeout : detik maksimum per waypoint sebelum dibatalkan
 """
-import math
-
 import rclpy
 from geometry_msgs.msg import PoseStamped
 from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
+
+from tb3_explorer.patrol_utils import (
+    parse_waypoints,
+    validate_mission_params,
+    yaw_to_quaternion_zw,
+)
 
 
 def make_pose(nav, x, y, yaw):
@@ -20,17 +24,10 @@ def make_pose(nav, x, y, yaw):
     pose.header.stamp = nav.get_clock().now().to_msg()
     pose.pose.position.x = float(x)
     pose.pose.position.y = float(y)
-    pose.pose.orientation.z = math.sin(yaw / 2.0)
-    pose.pose.orientation.w = math.cos(yaw / 2.0)
+    qz, qw = yaw_to_quaternion_zw(yaw)
+    pose.pose.orientation.z = qz
+    pose.pose.orientation.w = qw
     return pose
-
-
-def parse_waypoints(flat, names):
-    if len(flat) % 3 != 0:
-        raise ValueError('waypoints harus kelipatan 3: [x, y, yaw, ...]')
-    points = [tuple(flat[i:i + 3]) for i in range(0, len(flat), 3)]
-    names = list(names) + [f'WP{i + 1}' for i in range(len(names), len(points))]
-    return list(zip(names, points))
 
 
 def main(args=None):
@@ -42,21 +39,30 @@ def main(args=None):
     nav.declare_parameter('loops', 1)
     nav.declare_parameter('goal_timeout', 60.0)
 
-    x0, y0, yaw0 = nav.get_parameter('initial_pose').value
-    names = [n for n in nav.get_parameter('names').value if n]
-    route = parse_waypoints(nav.get_parameter('waypoints').value, names)
-    loops = nav.get_parameter('loops').value
-    timeout = nav.get_parameter('goal_timeout').value
+    (x0, y0, yaw0), loops, timeout = validate_mission_params(
+        nav.get_parameter('initial_pose').value,
+        nav.get_parameter('loops').value,
+        nav.get_parameter('goal_timeout').value,
+    )
+    route = parse_waypoints(
+        nav.get_parameter('waypoints').value,
+        nav.get_parameter('names').value,
+    )
 
     nav.setInitialPose(make_pose(nav, x0, y0, yaw0))
     nav.waitUntilNav2Active()  # tunggu AMCL + bt_navigator aktif
 
-    results = {'sukses': 0, 'gagal': 0, 'batal': 0}
+    results = {'sukses': 0, 'gagal': 0, 'batal': 0, 'ditolak': 0}
     try:
         for loop in range(1, loops + 1):
             for name, (x, y, yaw) in route:
                 nav.info(f'[Putaran {loop}/{loops}] Menuju {name} ({x:.2f}, {y:.2f})')
-                nav.goToPose(make_pose(nav, x, y, yaw))
+                accepted = nav.goToPose(make_pose(nav, x, y, yaw))
+                if not accepted:
+                    results['ditolak'] += 1
+                    nav.warn(f'{name}: goal ditolak Nav2, lanjut ke waypoint berikutnya')
+                    continue
+
                 start = nav.get_clock().now()
                 canceled = False
                 while not nav.isTaskComplete():  # isTaskComplete() ikut spin node
@@ -79,7 +85,8 @@ def main(args=None):
                     results['gagal'] += 1
                     nav.warn(f'{name}: gagal, lanjut ke waypoint berikutnya')
     except KeyboardInterrupt:
-        nav.cancelTask()
+        if rclpy.ok():
+            nav.cancelTask()
 
     nav.info(f'Patroli selesai: {results}')
     nav.destroy_node()

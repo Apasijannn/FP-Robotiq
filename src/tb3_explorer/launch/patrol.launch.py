@@ -22,7 +22,7 @@ def generate_launch_description():
     map_yaml = LaunchConfiguration('map')
 
     nav2_args = {'map': map_yaml, 'use_sim_time': 'True'}
-    # Pengaturan Nav2 milik #6. Selama config/nav2.yaml belum dibuat, pakai bawaan TurtleBot3.
+    # Pengaturan Nav2 milik #7. Memakai config/nav2.yaml jika ada, fallback ke bawaan TurtleBot3.
     nav2_params = os.path.join(pkg, 'config', 'nav2.yaml')
     if os.path.exists(nav2_params):
         nav2_args['params_file'] = nav2_params

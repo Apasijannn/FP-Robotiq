@@ -1,4 +1,4 @@
-"""Logika explorer murni (tanpa ROS), supaya bisa diuji tanpa Gazebo.
+"""Logika state machine explorer murni (Pemilik: #4 Exploration State Machine).
 
 State machine:
   FORWARD     -> jalan lurus, belum ada dinding di kanan.
@@ -8,6 +8,8 @@ State machine:
 """
 import math
 from dataclasses import dataclass
+
+from tb3_explorer.lidar_perception import sector_min  # noqa: F401 (re-export)
 
 FORWARD = 'FORWARD'
 WALL_FOLLOW = 'WALL_FOLLOW'
@@ -32,31 +34,14 @@ class Memory:
     state: str = FORWARD
     since: float = 0.0     # waktu masuk state sekarang (detik)
     turn_dir: float = 1.0  # +1 = kiri (CCW), -1 = kanan
-
-
-def sector_min(ranges, angle_min, angle_increment, start_deg, end_deg, range_max=math.inf):
-    """Jarak terdekat yang valid di sektor [start_deg, end_deg] (0 = depan, + = kiri).
-
-    Tidak mengasumsikan 360 sinar; pakai angle_min/angle_increment dari LaserScan.
-    Nilai 0, inf, NaN, atau > range_max dibuang (noise / di luar jangkauan).
-    Kalau sektor kosong, kembalikan inf (artinya: lega).
-    """
-    best = math.inf
-    for i, r in enumerate(ranges):
-        if not (0.0 < r < range_max) or math.isnan(r):
-            continue
-        deg = math.degrees(angle_min + i * angle_increment)
-        deg = (deg + 180.0) % 360.0 - 180.0  # normalisasi ke [-180, 180)
-        if start_deg <= deg <= end_deg and r < best:
-            best = r
-    return best
+    recoveries: int = 0    # jumlah kejadian RECOVERY (untuk telemetri)
 
 
 def _clamp(v, limit):
     return max(-limit, min(limit, v))
 
 
-def step(mem, now, front, left, right, p):
+def step(mem, now, front, left, right, p, rear=math.inf):
     """Satu langkah keputusan. Mengubah mem, mengembalikan (linear_x, angular_z)."""
 
     def enter(state):
@@ -67,12 +52,22 @@ def step(mem, now, front, left, right, p):
 
     if mem.state == RECOVERY:
         if elapsed < p.recovery_time:
-            return -0.5 * p.forward_speed, 0.0
-        enter(TURN)
-        elapsed = 0.0
+            # Jika belakang terhalang dekat, berhenti mundur lebih cepat dan langsung putar.
+            if rear < 0.35:
+                mem.turn_dir = -mem.turn_dir
+                enter(TURN)
+                elapsed = 0.0
+            else:
+                return -0.5 * p.forward_speed, 0.0
+        else:
+            # Balik arah putar setelah mundur supaya tidak terjebak di loop yang sama.
+            mem.turn_dir = -mem.turn_dir
+            enter(TURN)
+            elapsed = 0.0
 
     if mem.state == TURN:
         if elapsed > p.turn_timeout:
+            mem.recoveries += 1
             enter(RECOVERY)
             return -0.5 * p.forward_speed, 0.0
         if front < 1.5 * p.safe_distance:  # histeresis: putar sampai benar-benar lega
@@ -89,7 +84,10 @@ def step(mem, now, front, left, right, p):
             enter(WALL_FOLLOW)
         # Terlalu dekat dinding kanan (error > 0) -> belok kiri (angular +).
         error = p.wall_distance - right
-        return p.forward_speed, _clamp(p.kp * error, p.turn_speed)
+        ang = _clamp(p.kp * error, p.turn_speed)
+        # Perlambat laju maju saat koreksi belok cukup tajam agar lebih stabil.
+        speed_scale = max(0.5, 1.0 - 0.5 * abs(ang) / max(p.turn_speed, 1e-6))
+        return p.forward_speed * speed_scale, ang
 
     if mem.state != FORWARD:
         enter(FORWARD)

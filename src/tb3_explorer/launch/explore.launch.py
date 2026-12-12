@@ -27,7 +27,7 @@ def generate_launch_description():
         DeclareLaunchArgument('auto_explore', default_value='true',
                               description='false = jalankan tanpa explorer (pakai teleop)'),
         DeclareLaunchArgument('slam_params', default_value=os.path.join(pkg, 'config', 'slam.yaml'),
-                              description='File pengaturan SLAM Toolbox (milik #5)'),
+                              description='File pengaturan SLAM Toolbox (milik #6)'),
 
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(os.path.join(pkg, 'launch', 'sim.launch.py'))),
