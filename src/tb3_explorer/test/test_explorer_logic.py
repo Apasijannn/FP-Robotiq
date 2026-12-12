@@ -74,8 +74,38 @@ def test_wall_follow_p_control():
     assert mem.state == WALL_FOLLOW and ang > 0 and 0.0 < lin <= P.forward_speed
     _, ang = step(mem, 0.1, INF, INF, 0.8, P)     # terlalu jauh -> belok kanan
     assert ang < 0
-    _, ang = step(mem, 0.2, INF, INF, 0.0001, P)
-    assert ang == P.turn_speed                    # dibatasi turn_speed
+    _, ang = step(mem, 0.2, INF, INF, 0.0001, Params(kp=10.0))
+    assert ang == P.turn_speed                  # dibatasi turn_speed
+
+
+def test_damping_steers_back_before_error_grows():
+    mem = Memory()
+    for i in range(6):                            # masih terlalu dekat, tapi cepat menjauh
+        _, ang = step(mem, i * 0.1, INF, INF, 0.30 + 0.015 * i, P)
+    assert mem.state == WALL_FOLLOW and ang < 0   # sudah diluruskan sebelum lewat jarak ideal
+
+
+def test_wall_lost_turns_right_into_door():
+    mem = Memory()
+    step(mem, 0.0, INF, INF, P.wall_distance, P)
+    lin, ang = step(mem, 0.1, INF, INF, INF, P)  # dinding kanan habis = pintu
+    assert mem.state == WALL_FOLLOW and lin > 0 and ang < 0
+
+
+def test_following_wall_turns_left_at_corner():
+    mem = Memory()
+    step(mem, 0.0, INF, INF, P.wall_distance, P)
+    _, ang = step(mem, 0.1, 0.3, 0.5, 2.0, P)    # kanan lebih lega, tetap putar kiri
+    assert mem.state == TURN and ang > 0
+
+
+def test_leaves_island_after_circling():
+    mem = Memory()
+    step(mem, 0.0, INF, INF, P.wall_distance, P)
+    for i in range(1, 400):
+        step(mem, i * 0.1, INF, INF, INF, P)     # mengitari terus ke kanan
+    assert mem.state == FORWARD
+    assert step(mem, 40.0, INF, INF, P.wall_distance, P) == (P.forward_speed, 0.0)
 
 
 if __name__ == '__main__':

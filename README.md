@@ -11,14 +11,14 @@ Proyek ini dipecah menjadi **9 modul independen dengan kepemilikan file yang ter
 
 | # | Peran | Anggota (Nama / NRP) | File Eksklusif | Tanggung Jawab Utama |
 |---|---|---|---|---|
-| **1** | **Infrastructure & Gazebo Bringup** | _isi nama & NRP_ | `package.xml`, `setup.py`, `setup.cfg`, `launch/sim.launch.py` | Setup package ROS 2, dependensi, build system, launch Gazebo Harmonic + spawn TurtleBot3 Waffle + verifikasi bridge (`/clock`, `/tf`, `/scan`, `/cmd_vel` `TwistStamped`), dan integrasi PR tim. |
-| **2** | **World Generator & Geometry QA** | _isi nama & NRP_ | `worlds/gen_gudang.py`, `worlds/gudang.sdf`, `worlds/validate_world.py` | Merancang world gudang 8×8 m (5 zona, rak, conveyor, kantor, loading, pilar, dock) dan membuat validator geometri otomatis (tinggi halangan $\ge 0.3\text{ m}$ untuk LiDAR, area spawn `(0,0)` aman, lorong $\ge 1.0\text{ m}$). |
+| **1** | **Infrastructure & Gazebo Bringup** | _isi nama & NRP_ | `package.xml`, `setup.py`, `setup.cfg`, `launch/sim.launch.py`, `config/bridge.yaml` | Setup package ROS 2, dependensi, build system, launch Gazebo Harmonic + spawn TurtleBot3 Waffle + verifikasi bridge (`/clock`, `/tf`, `/scan`, `/cmd_vel` `TwistStamped`), dan integrasi PR tim. |
+| **2** | **World Generator & Geometry QA** | _isi nama & NRP_ | `worlds/gen_gudang.py`, `worlds/gudang.sdf`, `worlds/validate_world.py` | Merancang world gudang 10×8 m (penerimaan, barang bernilai, penyimpanan, pengemasan, pengiriman, dock) dan membuat validator geometri otomatis (tinggi halangan $\ge 0.3\text{ m}$ untuk LiDAR, area spawn `(0,0)` aman, lorong $\ge 1.0\text{ m}$). |
 | **3** | **LiDAR Perception & Safety Layer** | _isi nama & NRP_ | `tb3_explorer/lidar_perception.py`, `test/test_lidar_perception.py` | Pemrosesan `/scan`: filter `range_min`/`range_max`/NaN, ekstraksi 4 sektor (`front`, `left`, `right`, `rear` termasuk *wrap-around* $\pm 180^\circ$), lapisan pengaman `apply_safety`, dan unit test sensor. |
-| **4** | **Exploration State Machine** | _isi nama & NRP_ | `tb3_explorer/explorer_logic.py`, `test/test_explorer_logic.py` | Logika murni state machine (`FORWARD`, `WALL_FOLLOW` kontrol P + penyesuaian kecepatan belok, `TURN` histeresis, `RECOVERY` mundur aman & balik arah putar) beserta unit test lengkap tanpa ROS. |
+| **4** | **Exploration State Machine** | _isi nama & NRP_ | `tb3_explorer/explorer_logic.py`, `test/test_explorer_logic.py` | Logika murni state machine (`FORWARD`, `WALL_FOLLOW` kontrol PD + penyesuaian kecepatan belok, `TURN` histeresis, `RECOVERY` mundur aman & balik arah putar) beserta unit test lengkap tanpa ROS. |
 | **5** | **Explorer Node & Telemetry** | _isi nama & NRP_ | `tb3_explorer/explorer.py`, `config/explorer.yaml` | Node ROS 2 `explorer`: menghubungkan `/scan` → modul #3 & #4 → publikasi `TwistStamped` ke `/cmd_vel` & `/explorer/state`, *graceful stop* saat `Ctrl+C`, logging jarak & jumlah recovery, serta tuning parameter di Gazebo. |
 | **6** | **SLAM & Mapping (Fase 1)** | _isi nama & NRP_ | `config/slam.yaml`, `launch/explore.launch.py`, `maps/` | Konfigurasi `slam_toolbox`, integrasi launch Fase 1 (`sim` + `slam_toolbox` + `rviz2` + `explorer`), menjalankan pemetaan penuh hingga seluruh ruangan terpetakan rapi, dan menyimpan peta `maps/gudang.yaml` & `.pgm`. |
 | **7** | **Nav2 & Localization Tuning (Fase 2)** | _isi nama & NRP_ | `config/nav2.yaml`, `launch/patrol.launch.py` | Konfigurasi Nav2 khusus gudang (AMCL `laser_max_range: 3.5`, tuning `inflation_radius: 0.35` agar lolos pintu 1.0 m & lorong 1.1 m, `enable_stamped_cmd_vel: true`), launch Fase 2, dan uji lokalisasi/navigasi manual di RViz. |
-| **8** | **Patrol Mission & Waypoints** | _isi nama & NRP_ | `tb3_explorer/patrol_utils.py`, `tb3_explorer/patrol.py`, `config/patrol.yaml` | Node misi patroli berbasis `nav2_simple_commander`, validasi parameter & waypoint, penentuan 5 koordinat zona + `initial_pose`, penanganan goal ditolak, timeout, dan pembatalan aman saat `Ctrl+C`. |
+| **8** | **Patrol Mission & Waypoints** | _isi nama & NRP_ | `tb3_explorer/patrol_utils.py`, `tb3_explorer/patrol.py`, `config/patrol.yaml` | Node misi patroli berbasis `nav2_simple_commander`, validasi parameter & waypoint, penentuan 8 titik patroli + `initial_pose`, penanganan goal ditolak, timeout, dan pembatalan aman saat `Ctrl+C`. |
 | **9** | **Integration QA, Benchmark & Docs** | _isi nama & NRP_ | `test/test_patrol_utils.py`, `scripts/benchmark_check.py`, `README.md`, `docs/` | Unit test `patrol_utils`, skrip QA/verifikasi otomatis (`benchmark_check.py`), pengujian end-to-end Fase 1 & Fase 2, pencatatan metrik performa (waktu, recovery, success rate patroli), dan dokumentasi final + screenshot demo. |
 
 ### Alur Kerja Paralel (3 Gelombang)
@@ -47,7 +47,7 @@ flowchart LR
 
     subgraph G3["Gelombang 3 — Integrasi Fase 2 (Nav2 + Patroli + QA)"]
         direction TB
-        I3["Tuning Nav2 & Uji Patroli 5 Waypoint<br/>(#7 + #8)"]
+        I3["Tuning Nav2 & Uji Patroli 8 Waypoint<br/>(#7 + #8)"]
         I4["Uji End-to-End, Benchmark & Final Docs<br/>(#9 + #1)"]
         I3 --> I4
     end
@@ -132,18 +132,23 @@ flowchart TD
     GO_FWD1 --> CHK_FRONT
 
     CHK_TURN -- Tidak --> CHK_FRONT{"front < safe_distance?"}
-    CHK_FRONT -- Ya --> PICK["Pilih sisi lebih lega:<br/>turn_dir = +1 jika left >= right else -1<br/>Masuk state TURN"]
+    CHK_FRONT -- Ya --> PICK["Sedang menyusuri dinding: putar kiri<br/>Selain itu: pilih sisi lebih lega<br/>Masuk state TURN"]
     PICK --> ACT_TURN2["Putar di tempat<br/>angular = turn_dir * turn_speed"]
 
-    CHK_FRONT -- Tidak --> CHK_WALL{"right < wall_detect?"}
-    CHK_WALL -- Ya --> ACT_WALL["Masuk/tetap WALL_FOLLOW<br/>Kontrol P (wall_distance - right)<br/>Skala kecepatan maju saat belok tajam"]
-    CHK_WALL -- Tidak --> ACT_FWD["Masuk/tetap FORWARD<br/>Maju lurus: forward_speed, 0.0"]
+    CHK_FRONT -- Tidak --> CHK_ISL{"Sudah memutari benda<br/>(> island_turns putaran ke kanan)?"}
+    CHK_ISL -- "Ya: tinggalkan rak" --> ACT_FWD
+    CHK_ISL -- Tidak --> CHK_WALL{"right < wall_detect?"}
+    CHK_WALL -- Ya --> ACT_WALL["Masuk/tetap WALL_FOLLOW<br/>Kontrol PD (wall_distance - right)<br/>Skala kecepatan maju saat belok tajam"]
+    CHK_WALL -- Tidak --> CHK_FOL{"Tadi menyusuri dinding?"}
+    CHK_FOL -- "Ya: dinding habis (pintu)" --> ACT_DOOR["Tetap WALL_FOLLOW<br/>Belok kanan masuk ruangan"]
+    CHK_FOL -- Tidak --> ACT_FWD["Masuk/tetap FORWARD<br/>Maju lurus: forward_speed, 0.0"]
 
     ACT_BACK --> SAFETY
     GO_REC --> SAFETY
     ACT_TURN1 --> SAFETY
     ACT_TURN2 --> SAFETY
     ACT_WALL --> SAFETY
+    ACT_DOOR --> SAFETY
     ACT_FWD --> SAFETY
 
     SAFETY["apply_safety()<br/>Tahan mundur jika rear < 0.35 m<br/>Tahan belok ke sisi < 0.35 m"] --> PUB(["Publish /cmd_vel (TwistStamped) & /explorer/state"])
@@ -154,8 +159,8 @@ flowchart TD
 | State | Kondisi masuk | Aksi |
 |---|---|---|
 | `FORWARD` | jalan lega, tidak ada dinding kanan | maju |
-| `WALL_FOLLOW` | dinding kanan < `wall_detect` | maju (kecepatan menyesuaikan belok) + kontrol P menjaga jarak `wall_distance` |
-| `TURN` | halangan depan < `safe_distance` | putar di tempat ke sisi yang lebih lega |
+| `WALL_FOLLOW` | dinding kanan < `wall_detect` | maju (kecepatan menyesuaikan belok) + kontrol PD menjaga jarak `wall_distance`; kalau dinding habis (pintu), belok kanan masuk ke ruangan; kalau hanya memutari rak, tinggalkan |
+| `TURN` | halangan depan < `safe_distance` | putar di tempat: ke kiri kalau sedang menyusuri dinding, selain itu ke sisi yang lebih lega |
 | `RECOVERY` | `TURN` lebih lama dari `turn_timeout` (terjebak) | mundur `recovery_time` detik (berhenti dini jika belakang terhalang), balik arah putar, lalu `TURN` |
 
 ## Struktur
@@ -174,9 +179,10 @@ src/tb3_explorer/
 │   └── patrol.launch.py    # (#7) Fase 2: Sim + Nav2 + Patrol
 ├── worlds/
 │   ├── gen_gudang.py       # (#2) generator world: edit tata letak di sini
-│   ├── gudang.sdf          # (#2) world kustom 8 x 8 m (DIBUAT dari gen_gudang.py)
+│   ├── gudang.sdf          # (#2) world kustom 10 x 8 m (DIBUAT dari gen_gudang.py)
 │   └── validate_world.py   # (#2) validator geometri SDF (tinggi LiDAR & clearance spawn)
 ├── config/
+│   ├── bridge.yaml         # (#1) topic Gazebo <-> ROS 2 (tanpa kamera supaya ringan)
 │   ├── explorer.yaml       # (#5) parameter explorer
 │   ├── slam.yaml           # (#6) pengaturan SLAM Toolbox
 │   ├── nav2.yaml           # (#7) pengaturan Nav2 khusus gudang
@@ -194,7 +200,9 @@ src/tb3_explorer/
 
 ![Denah gudang](docs/denah_gudang.png)
 
-Arena 8 x 8 m dengan 5 zona berwarna di lantai: **Dock charging** (titik spawn), **Area rak** (2 rak berisi kardus, lorong 1.1 m), **Area produksi** (conveyor), **Ruang loading** (tumpukan peti), dan **Ruang kantor** (meja + monitor). Ada juga 2 pilar penyangga. Kelima zona ini sekaligus jadi waypoint patroli di Fase 2.
+Arena 10 x 8 m yang mengikuti alur barang: **Penerimaan** (gerbang masuk, peti), **Barang bernilai** (ruang tertutup, satu pintu), **Penyimpanan** (3 rak, 2 lorong 1.2 m), **Pengemasan** (meja, conveyor), dan **Pengiriman** (gerbang keluar). Robot mulai dan selesai di **dock charging**. Titik patroli Fase 2 memeriksa setiap tahap alur ini.
+
+![Rute patroli](docs/rute_patroli.png)
 
 Ubah tata letak lewat `worlds/gen_gudang.py`, lalu generate ulang dan validasi:
 ```bash
@@ -277,7 +285,7 @@ python3 worlds/validate_world.py
 - **Robot tidak bergerak padahal `/cmd_vel` ada isinya:** di Jazzy, TurtleBot3 memakai `geometry_msgs/TwistStamped`. Cek dengan `ros2 topic info /cmd_vel -v`.
 - **Error `TURTLEBOT3_MODEL`:** jalankan `export TURTLEBOT3_MODEL=waffle` (launch sudah mengisi default `waffle`).
 - **Patrol diam di "Setting initial pose":** pastikan `maps/gudang.yaml` ada dan sudah di-build ulang, dan `initial_pose` sama dengan titik spawn.
-- **Gazebo berat / lag:** tutup aplikasi lain. GUI Gazebo bisa ditutup, simulasi tetap jalan di server.
+- **Gazebo berat / lag:** tutup aplikasi lain, atau jalankan tanpa jendela Gazebo: `ros2 launch tb3_explorer explore.launch.py gui:=false` (robot tetap terlihat di RViz).
 
 ## Screenshot
 _Tambahkan: peta saat terbentuk di RViz, world gudang di Gazebo, dan robot saat patroli._
